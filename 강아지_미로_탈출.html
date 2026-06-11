@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>🐾 강아지 미로 탈출</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;}
+body{
+  background:linear-gradient(160deg,#FFD6F5 0%,#EEE8FF 45%,#D6EEFF 100%);
+  min-height:100vh;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;
+  font-family:'Segoe UI',Tahoma,sans-serif;user-select:none;padding:12px;
+}
+h1{color:#B03090;font-size:20px;letter-spacing:3px;margin-bottom:6px;
+   text-shadow:0 1px 4px rgba(180,50,150,.2);}
+canvas{display:block;image-rendering:pixelated;image-rendering:crisp-edges;
+       border-radius:14px;box-shadow:0 8px 32px rgba(160,60,200,.25);}
+#msg{height:24px;text-align:center;color:#B03090;font-size:14px;
+     font-weight:bold;margin:6px 0 5px;}
+#hint{text-align:center;color:#B0A0C0;font-size:11px;margin-bottom:8px;line-height:1.6;}
+#steps{text-align:center;color:#C060A0;font-size:12px;margin-bottom:4px;height:18px;}
+button{padding:7px 22px;background:linear-gradient(135deg,#FFAAD4,#FF80C0);
+       border:none;border-radius:20px;color:#fff;font-size:13px;font-weight:bold;
+       cursor:pointer;box-shadow:0 3px 10px rgba(200,60,160,.3);
+       transition:transform .12s,box-shadow .12s;letter-spacing:.5px;margin-top:8px;}
+button:hover{transform:translateY(-2px);box-shadow:0 5px 14px rgba(200,60,160,.4);}
+button:active{transform:translateY(0);}
+</style>
+</head>
+<body>
+<h1>🐾 강아지 미로 탈출 🐾</h1>
+<div id="msg">방향키로 강아지를 움직여요!</div>
+<canvas id="c" tabindex="0"></canvas>
+<div id="steps"></div>
+<div id="hint">⬆️⬇️⬅️➡️ 방향키로 이동 · 🫧 비눗방울에 닿으면 게임 오버!</div>
+<button onclick="newGame()">🔄 새 미로</button>
+
+<script>
+const canvas=document.getElementById('c'),ctx=canvas.getContext('2d');
+const COLS=13,ROWS=13,CELL=36,WT=3,INNER=CELL-WT*2;
+canvas.width=COLS*CELL; canvas.height=ROWS*CELL;
+const CW=canvas.width, CH=canvas.height;
+
+// ── 미로 생성 ────────────────────────────────────────────────────────
+const DIRS=['N','S','E','W'];
+const DV={N:[0,-1],S:[0,1],E:[1,0],W:[-1,0]};
+const OPP={N:'S',S:'N',E:'W',W:'E'};
+let maze,dogX,dogY,goalX,goalY,won,dead,steps;
+
+function makeMaze(){
+  const m=Array.from({length:ROWS},()=>Array.from({length:COLS},()=>new Set()));
+  const v=Array.from({length:ROWS},()=>Array(COLS).fill(false));
+  function sh(a){for(let i=a.length-1;i>0;i--){const j=0|Math.random()*(i+1);[a[i],a[j]]=[a[j],a[i]];}return a;}
+  function dfs(x,y){
+    v[y][x]=true;
+    for(const d of sh([...DIRS])){
+      const[dx,dy]=DV[d],nx=x+dx,ny=y+dy;
+      if(nx>=0&&nx<COLS&&ny>=0&&ny<ROWS&&!v[ny][nx]){
+        m[y][x].add(d);m[ny][nx].add(OPP[d]);dfs(nx,ny);
+      }
+    }
+  }
+  dfs(0,0); return m;
+}
+
+// ── 강아지 스프라이트 (10×10, PS=3) ─────────────────────────────────
+const PS=3;
+const DS=[
+  '.PP....PP.',
+  'PPWWWWWWPP',
+  'WWWWWWWWWW',
+  'WWBBWWBBWW',
+  'WWWWWWWWWW',
+  'WWWWNNWWWW',
+  'WWWWWWWWWW',
+  '.WWWWWWWW.',
+  '..WWWWWW..',
+  '...WWWW...',
+];
+const DW=DS[0].length*PS, DH=DS.length*PS;
+const DOX=Math.floor((CELL-DW)/2), DOY=Math.floor((CELL-DH)/2);
+const DCOL={W:'#FFFFFF',P:'#FFD0E6',B:'#180E18',N:'#FFA8C8'};
+
+function drawDog(cx,cy,shake){
+  const bx=cx*CELL+DOX+(shake?Math.round((Math.random()-.5)*4):0);
+  const by=cy*CELL+DOY;
+  for(let r=0;r<DS.length;r++) for(let c=0;c<DS[r].length;c++){
+    const col=DCOL[DS[r][c]]; if(!col) continue;
+    ctx.fillStyle=col;
+    ctx.fillRect(bx+c*PS, by+r*PS, PS, PS);
+  }
+  ctx.fillStyle='rgba(255,130,170,.28)';
+  ctx.fillRect(bx, by+4*PS, 2*PS, 3*PS);
+  ctx.fillRect(bx+8*PS, by+4*PS, 2*PS, 3*PS);
+  ctx.fillStyle='rgba(255,255,255,.8)';
+  ctx.fillRect(bx+2*PS+1, by+3*PS, 1, 1);
+  ctx.fillRect(bx+6*PS+1, by+3*PS, 1, 1);
+}
+
+// ── 뼈다귀 스프라이트 (통통하고 귀엽게, BP=2) ────────────────────────
+// 왼쪽 큰 관절(위+아래 혹) ── 가운데 막대 ── 오른쪽 큰 관절(위+아래 혹)
+const BP=2;
+const BS=[
+  '.OOO...OOO.',
+  'OOOOO.OOOOO',
+  'OOOOO.OOOOO',
+  '.OOOOOOOOO.',
+  '..OOOOOOO..',
+  '.OOOOOOOOO.',
+  'OOOOO.OOOOO',
+  'OOOOO.OOOOO',
+  '.OOO...OOO.',
+];
+const BW=BS[0].length*BP, BH=BS.length*BP; // 22×18
+const BOX=Math.floor((CELL-BW)/2), BOY_=Math.floor((CELL-BH)/2);
+
+function drawBone(cx,cy){
+  const bx=cx*CELL+BOX, by=cy*CELL+BOY_;
+  // 그림자
+  ctx.fillStyle='rgba(160,120,20,.25)';
+  for(let r=0;r<BS.length;r++) for(let c=0;c<BS[r].length;c++)
+    if(BS[r][c]==='O') ctx.fillRect(bx+c*BP+1, by+r*BP+2, BP, BP);
+  // 뼈다귀 본체
+  for(let r=0;r<BS.length;r++) for(let c=0;c<BS[r].length;c++){
+    if(BS[r][c]==='O'){
+      // 약간의 그라데이션 느낌 (위쪽 더 밝게)
+      const bright = r < BS.length/2 ? '#FFFEF0' : '#FFF5C8';
+      ctx.fillStyle=bright;
+      ctx.fillRect(bx+c*BP, by+r*BP, BP, BP);
+    }
+  }
+  // 황금빛 테두리
+  for(let r=0;r<BS.length;r++) for(let c=0;c<BS[r].length;c++){
+    if(BS[r][c]==='O'){
+      const top=r===0||BS[r-1][c]!=='O';
+      const bot=r===BS.length-1||BS[r+1]?.[c]!=='O';
+      const lft=c===0||BS[r][c-1]!=='O';
+      const rgt=c===BS[r].length-1||BS[r][c+1]!=='O';
+      ctx.fillStyle='#C8980A';
+      if(top) ctx.fillRect(bx+c*BP, by+r*BP, BP, 1);
+      if(bot) ctx.fillRect(bx+c*BP, by+r*BP+BP-1, BP, 1);
+      if(lft) ctx.fillRect(bx+c*BP, by+r*BP, 1, BP);
+      if(rgt) ctx.fillRect(bx+c*BP+BP-1, by+r*BP, 1, BP);
+    }
+  }
+}
+
+// ── 비눗방울 (크고 선명하게, 충돌 판정 있음) ─────────────────────────
+let bubbles=[];
+let bubblesPopped=[]; // 터진 파티클
+
+function spawnBubble(){
+  // 화면 아래 또는 측면에서 생성
+  const side=Math.random()<.7;
+  bubbles.push({
+    x: side ? Math.random()*CW : (Math.random()<.5 ? -20 : CW+20),
+    y: side ? CH+20 : Math.random()*CH,
+    r: 12+Math.random()*14,        // 크게: 12~26px
+    vy: -(0.4+Math.random()*.5),
+    vx: (Math.random()-.5)*.5,
+    w: Math.random()*Math.PI*2,
+    ws: .015+Math.random()*.02,
+    hue: Math.random()*360,        // 모든 색상 (무지개)
+    hueSpeed: 0.5+Math.random(),   // 색상 천천히 변화
+  });
+}
+
+function popBubble(b){
+  // 터진 효과 파티클 생성
+  for(let i=0;i<8;i++){
+    const angle=i/8*Math.PI*2;
+    bubblesPopped.push({
+      x:b.x, y:b.y,
+      vx:Math.cos(angle)*(1+Math.random()*2),
+      vy:Math.sin(angle)*(1+Math.random()*2),
+      r:3+Math.random()*4,
+      a:.9,
+      hue:b.hue,
+    });
+  }
+}
+
+function stepBubbles(){
+  const dogCX=dogX*CELL+CELL/2, dogCY=dogY*CELL+CELL/2;
+
+  for(let i=bubbles.length-1;i>=0;i--){
+    const b=bubbles[i];
+    b.y+=b.vy; b.x+=b.vx+Math.sin(b.w)*.4; b.w+=b.ws; b.hue+=b.hueSpeed;
+
+    // 화면 밖으로 나가면 제거
+    if(b.y<-b.r*2||b.x<-b.r*2||b.x>CW+b.r*2){bubbles.splice(i,1);continue;}
+
+    // 강아지와 충돌 (게임 진행 중일 때만)
+    if(!won&&!dead){
+      const dist=Math.sqrt((b.x-dogCX)**2+(b.y-dogCY)**2);
+      if(dist<b.r+CELL*.22){
+        popBubble(b); bubbles.splice(i,1);
+        triggerDead(); continue;
+      }
+    }
+
+    // 비눗방울 그리기
+    ctx.save();
+    const opacity=0.55+Math.sin(b.w*.7)*.1; // 0.45~0.65 (잘 보이게)
+    ctx.globalAlpha=opacity;
+
+    // 메인 색상 (무지개 빛)
+    ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,Math.PI*2);
+    ctx.fillStyle=`hsl(${b.hue%360},75%,82%)`;
+    ctx.fill();
+
+    // 테두리 (뚜렷하게)
+    ctx.strokeStyle=`hsl(${b.hue%360},80%,60%)`;
+    ctx.lineWidth=1.5; ctx.stroke();
+
+    // 메인 하이라이트 (큰 흰 반짝임)
+    ctx.globalAlpha=opacity*.85;
+    ctx.fillStyle='rgba(255,255,255,.9)';
+    ctx.beginPath();
+    ctx.ellipse(b.x-b.r*.3, b.y-b.r*.32, b.r*.28, b.r*.17, -.4, 0, Math.PI*2);
+    ctx.fill();
+
+    // 작은 보조 하이라이트
+    ctx.globalAlpha=opacity*.5;
+    ctx.beginPath();
+    ctx.ellipse(b.x+b.r*.25, b.y+b.r*.3, b.r*.1, b.r*.07, .4, 0, Math.PI*2);
+    ctx.fill();
+
+    // 무지개 테두리 내부 색 (얇은 보조 링)
+    ctx.globalAlpha=opacity*.4;
+    ctx.strokeStyle=`hsl(${(b.hue+60)%360},90%,70%)`;
+    ctx.lineWidth=1;
+    ctx.beginPath(); ctx.arc(b.x,b.y,b.r*.75,0,Math.PI*2); ctx.stroke();
+
+    ctx.restore();
+  }
+
+  // 터진 파티클
+  for(let i=bubblesPopped.length-1;i>=0;i--){
+    const p=bubblesPopped[i];
+    p.x+=p.vx; p.y+=p.vy; p.a-=.06; p.r-=.1;
+    if(p.a<=0){bubblesPopped.splice(i,1);continue;}
+    ctx.save();
+    ctx.globalAlpha=p.a;
+    ctx.fillStyle=`hsl(${p.hue%360},80%,70%)`;
+    ctx.beginPath(); ctx.arc(p.x,p.y,Math.max(p.r,1),0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+}
+
+// ── 하트 파티클 ──────────────────────────────────────────────────────
+let hearts=[];
+function spawnHeart(){
+  hearts.push({
+    x:30+Math.random()*(CW-60), y:CH+16,
+    vy:-(0.9+Math.random()*.7), vx:(Math.random()-.5)*.35,
+    s:14+Math.random()*8, a:.85,
+    w:Math.random()*Math.PI*2, ws:.03,
+  });
+}
+function stepHearts(){
+  for(let i=hearts.length-1;i>=0;i--){
+    const h=hearts[i];
+    h.y+=h.vy; h.x+=h.vx+Math.sin(h.w)*.25; h.w+=h.ws; h.a-=.007;
+    if(h.a<=0||h.y<-30){hearts.splice(i,1);continue;}
+    ctx.save(); ctx.globalAlpha=h.a;
+    ctx.font=h.s+'px serif';
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText('❤',h.x,h.y);
+    ctx.restore();
+  }
+}
+
+// ── 바닥 색상 ─────────────────────────────────────────────────────────
+function floorColor(c,r){
+  if(c===goalX&&r===goalY) return '#FFF0A0';
+  if(c===0&&r===0)         return '#E8FFE8';
+  return (r+c)%2 ? '#FFEAF6' : '#FFF2F9';
+}
+
+// ── 미로 렌더링 ──────────────────────────────────────────────────────
+function drawMazeLayer(){
+  ctx.fillStyle='#C8A2D8'; ctx.fillRect(0,0,CW,CH);
+  for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+    const fx=c*CELL+WT, fy=r*CELL+WT;
+    const cc=floorColor(c,r);
+    ctx.fillStyle=cc; ctx.fillRect(fx,fy,INNER,INNER);
+    const open=maze[r][c];
+    if(open.has('E')&&c<COLS-1){
+      ctx.fillStyle=cc; ctx.fillRect(c*CELL+WT+INNER,fy,WT,INNER);
+      ctx.fillStyle=floorColor(c+1,r); ctx.fillRect((c+1)*CELL,fy,WT,INNER);
+    }
+    if(open.has('S')&&r<ROWS-1){
+      ctx.fillStyle=cc; ctx.fillRect(fx,r*CELL+WT+INNER,INNER,WT);
+      ctx.fillStyle=floorColor(c,r+1); ctx.fillRect(fx,(r+1)*CELL,INNER,WT);
+    }
+  }
+  ctx.fillStyle='rgba(220,185,240,.5)';
+  for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+    const open=maze[r][c];
+    if(!open.has('N')) ctx.fillRect(c*CELL,r*CELL,CELL,1);
+    if(!open.has('W')) ctx.fillRect(c*CELL,r*CELL,1,CELL);
+  }
+}
+
+// ── 게임 로직 ─────────────────────────────────────────────────────────
+let deadTime=0;
+
+function triggerDead(){
+  dead=true; deadTime=Date.now();
+  document.getElementById('msg').textContent='💥 비눗방울에 터졌어요! 다시 도전!';
+  document.getElementById('steps').textContent='';
+}
+
+function newGame(){
+  maze=makeMaze();
+  dogX=0; dogY=0; goalX=COLS-1; goalY=ROWS-1;
+  won=false; dead=false; steps=0;
+  bubbles=[]; hearts=[]; bubblesPopped=[];
+  document.getElementById('msg').textContent='방향키로 강아지를 움직여요! 🐾';
+  document.getElementById('steps').textContent='';
+  canvas.focus();
+}
+
+function tryMove(dx,dy){
+  if(won||dead) return;
+  const nx=dogX+dx, ny=dogY+dy;
+  if(nx<0||nx>=COLS||ny<0||ny>=ROWS) return;
+  const dir=dx===1?'E':dx===-1?'W':dy===1?'S':'N';
+  if(!maze[dogY][dogX].has(dir)) return;
+  dogX=nx; dogY=ny; steps++;
+  document.getElementById('steps').textContent=steps+'걸음';
+  if(dogX===goalX&&dogY===goalY){
+    won=true;
+    document.getElementById('msg').textContent='🎉 탈출 성공! '+steps+'걸음 만에 뼈다귀를 찾았어요!';
+    document.getElementById('steps').textContent='';
+  }
+}
+
+// ── 입력 ──────────────────────────────────────────────────────────────
+document.addEventListener('keydown',e=>{
+  const m={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0],
+           w:[0,-1],s:[0,1],a:[-1,0],d:[1,0]};
+  const d=m[e.key];
+  if(d){e.preventDefault();tryMove(...d);}
+});
+let t0=null;
+canvas.addEventListener('touchstart',e=>{t0={x:e.touches[0].clientX,y:e.touches[0].clientY};e.preventDefault();},{passive:false});
+canvas.addEventListener('touchend',e=>{
+  if(!t0) return;
+  const dx=e.changedTouches[0].clientX-t0.x, dy=e.changedTouches[0].clientY-t0.y;
+  if(Math.max(Math.abs(dx),Math.abs(dy))<8) return;
+  if(Math.abs(dx)>Math.abs(dy)) tryMove(dx>0?1:-1,0);
+  else tryMove(0,dy>0?1:-1);
+  t0=null; e.preventDefault();
+},{passive:false});
+
+// ── 게임 루프 ─────────────────────────────────────────────────────────
+let lastSpawn=0, lastHeart=0;
+function loop(t){
+  requestAnimationFrame(loop);
+  drawMazeLayer();
+
+  if(!won&&!dead){
+    drawBone(goalX,goalY);
+    // 시간이 지날수록 비눗방울 더 자주 생성
+    const interval=Math.max(600, 1800-steps*30);
+    if(t-lastSpawn>interval){spawnBubble();lastSpawn=t;}
+  } else if(won){
+    if(t-lastSpawn>280){spawnBubble();spawnBubble();lastSpawn=t;}
+    if(t-lastHeart>180){spawnHeart();lastHeart=t;}
+  } else {
+    // 게임 오버: 방울 계속 떠다님
+    if(t-lastSpawn>600){spawnBubble();lastSpawn=t;}
+  }
+
+  // 강아지 (게임오버 시 흔들림)
+  const shaking=dead&&(Date.now()-deadTime)<600;
+  drawDog(dogX,dogY,shaking);
+
+  stepBubbles();
+
+  // 결과 오버레이
+  if(won){
+    stepHearts();
+    ctx.fillStyle='rgba(255,215,245,.65)';
+    ctx.fillRect(0,0,CW,CH);
+    ctx.save();
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.font='bold 22px "Segoe UI",Tahoma,sans-serif';
+    ctx.fillStyle='#A01880';
+    ctx.fillText('🎉 탈출 성공! 🎉',CW/2,CH/2-16);
+    ctx.font='14px "Segoe UI",Tahoma,sans-serif';
+    ctx.fillStyle='#C040A0';
+    ctx.fillText(steps+'걸음 만에 뼈다귀를 찾았어요! 🦴',CW/2,CH/2+10);
+    ctx.font='12px "Segoe UI",Tahoma,sans-serif';
+    ctx.fillStyle='#D060B0';
+    ctx.fillText('새 미로 버튼으로 다시 도전!',CW/2,CH/2+32);
+    ctx.restore();
+  } else if(dead){
+    ctx.fillStyle='rgba(220,180,255,.6)';
+    ctx.fillRect(0,0,CW,CH);
+    ctx.save();
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.font='bold 22px "Segoe UI",Tahoma,sans-serif';
+    ctx.fillStyle='#7020A0';
+    ctx.fillText('🫧 비눗방울에 터졌어요! 🫧',CW/2,CH/2-16);
+    ctx.font='14px "Segoe UI",Tahoma,sans-serif';
+    ctx.fillStyle='#9030C0';
+    ctx.fillText(steps+'걸음까지 왔는데... 아쉽다!',CW/2,CH/2+10);
+    ctx.font='12px "Segoe UI",Tahoma,sans-serif';
+    ctx.fillStyle='#A040D0';
+    ctx.fillText('새 미로 버튼으로 다시 도전!',CW/2,CH/2+32);
+    ctx.restore();
+  }
+}
+
+newGame();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
